@@ -11,7 +11,7 @@ from pathlib import Path
 import mss
 from PIL import Image
 import requests
-from pynput import mouse
+from pynput import mouse, keyboard
 from google import genai
 from google.genai import types
 
@@ -50,11 +50,16 @@ class NoticiasPortable:
         self.root.minsize(560, 520)
         self.cfg = load_config()
         self.listener = None
+        self.hotkey_listener = None
+        self.hotkey_keys = set()
+        self.hotkey_fired = False
         self.pressed = set()
         self.busy = False
         self.enabled = False
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.hotkey_listener = keyboard.Listener(on_press=self.on_key_press, on_release=self.on_key_release)
+        self.hotkey_listener.start()
 
     def _build_ui(self):
         pad = {"padx": 10, "pady": 5}
@@ -81,13 +86,47 @@ class NoticiasPortable:
         self.start_btn.pack(side="left")
         ttk.Button(row, text="Detener", command=self.stop).pack(side="left", padx=8)
         ttk.Button(row, text="Probar vibración (A)", command=lambda: self.send_answer("A")).pack(side="left")
+        ttk.Button(row, text="Ocultar", command=self.hide_window).pack(side="right")
 
-        ttk.Label(outer, text="Atajo: mantené presionado clic izquierdo y, sin soltarlo, presioná la ruedita (clic central).").pack(anchor="w", padx=10, pady=4)
+        ttk.Label(outer, text="Captura: clic izquierdo + clic central. Para volver a mostrar esta ventana: Ctrl + Alt + Mayús.").pack(anchor="w", padx=10, pady=4)
         self.status = tk.StringVar(value="Detenido. Configurá la API y la dirección del celular.")
         ttk.Label(outer, textvariable=self.status, wraplength=580).pack(anchor="w", padx=10, pady=5)
         ttk.Label(outer, text="Registro").pack(anchor="w", padx=10)
         self.logbox = tk.Text(outer, height=8, state="disabled", wrap="word", font=("Consolas", 9))
         self.logbox.pack(fill="both", expand=True, padx=10, pady=(2, 8))
+
+    def hide_window(self):
+        self.root.withdraw()
+        self.log("Ventana ocultada. Para mostrarla: Ctrl + Alt + Mayús.")
+
+    def show_window(self):
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+        self.set_status("Ventana visible. El capturador sigue funcionando si estaba iniciado.")
+
+    def _modifier_name(self, key):
+        if key in (keyboard.Key.ctrl_l, keyboard.Key.ctrl_r):
+            return "ctrl"
+        if key in (keyboard.Key.alt_l, keyboard.Key.alt_r, keyboard.Key.alt_gr):
+            return "alt"
+        if key in (keyboard.Key.shift, keyboard.Key.shift_l, keyboard.Key.shift_r):
+            return "shift"
+        return None
+
+    def on_key_press(self, key):
+        name = self._modifier_name(key)
+        if name:
+            self.hotkey_keys.add(name)
+        if {"ctrl", "alt", "shift"}.issubset(self.hotkey_keys) and not self.hotkey_fired:
+            self.hotkey_fired = True
+            self.root.after(0, self.show_window)
+
+    def on_key_release(self, key):
+        name = self._modifier_name(key)
+        if name:
+            self.hotkey_keys.discard(name)
+            self.hotkey_fired = False
 
     def _field(self, parent, label, value, show=None):
         row = ttk.Frame(parent)
@@ -221,6 +260,9 @@ class NoticiasPortable:
 
     def close(self):
         self.stop()
+        if self.hotkey_listener:
+            self.hotkey_listener.stop()
+            self.hotkey_listener = None
         self.root.destroy()
 
 if __name__ == "__main__":
