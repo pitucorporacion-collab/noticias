@@ -1,0 +1,214 @@
+import base64
+import io
+import json
+import re
+import threading
+import time
+import tkinter as tk
+from tkinter import ttk, messagebox
+from pathlib import Path
+
+import mss
+from PIL import Image
+import requests
+from pynput import mouse
+from google import genai
+from google.genai import types
+
+APP_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = APP_DIR / "settings.json"
+DEFAULT_PROMPT = """Analiza la captura de pantalla. Si contiene una pregunta de opción múltiple, identifica la opción correcta.
+Respondé ÚNICAMENTE con una letra mayúscula: A, B, C, D o E.
+No agregues explicaciones, signos ni ningún otro texto.
+Si no podés determinar una opción con seguridad, respondé únicamente E."""
+
+def load_config():
+    defaults = {
+        "gemini_api_key": "",
+        "gemini_model": "gemini-2.5-flash",
+        "phone_url": "http://192.168.1.100:8765/command",
+        "phone_token": "",
+        "prompt": DEFAULT_PROMPT
+    }
+    try:
+        saved = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        defaults.update(saved)
+    except Exception:
+        pass
+    return defaults
+
+def save_config(cfg):
+    CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+class NoticiasPortable:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Noticias")
+        self.root.geometry("620x590")
+        self.root.minsize(560, 520)
+        self.cfg = load_config()
+        self.listener = None
+        self.pressed = set()
+        self.busy = False
+        self.enabled = False
+        self._build_ui()
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
+
+    def _build_ui(self):
+        pad = {"padx": 10, "pady": 5}
+        outer = ttk.Frame(self.root, padding=12)
+        outer.pack(fill="both", expand=True)
+        ttk.Label(outer, text="NOTICIAS", font=("Segoe UI", 19, "bold")).pack(anchor="w")
+        ttk.Label(outer, text="Captura → Gemini → respuesta al celular", foreground="#555").pack(anchor="w", pady=(0, 8))
+
+        form = ttk.Frame(outer)
+        form.pack(fill="x")
+        self.api = self._field(form, "Clave API de Gemini", self.cfg["gemini_api_key"], show="•")
+        self.model = self._field(form, "Modelo Gemini", self.cfg["gemini_model"])
+        self.phone = self._field(form, "Dirección del celular (URL)", self.cfg["phone_url"])
+        self.token = self._field(form, "Token del celular", self.cfg["phone_token"], show="•")
+
+        ttk.Label(outer, text="Prompt de análisis").pack(anchor="w", **pad)
+        self.prompt = tk.Text(outer, height=7, wrap="word", font=("Segoe UI", 9))
+        self.prompt.pack(fill="x", padx=10)
+        self.prompt.insert("1.0", self.cfg["prompt"])
+
+        row = ttk.Frame(outer)
+        row.pack(fill="x", pady=10)
+        self.start_btn = ttk.Button(row, text="Guardar y comenzar", command=self.start)
+        self.start_btn.pack(side="left")
+        ttk.Button(row, text="Detener", command=self.stop).pack(side="left", padx=8)
+        ttk.Button(row, text="Probar vibración (A)", command=lambda: self.send_answer("A")).pack(side="left")
+
+        ttk.Label(outer, text="Atajo: mantené presionado clic izquierdo y, sin soltarlo, presioná la ruedita (clic central).").pack(anchor="w", padx=10, pady=4)
+        self.status = tk.StringVar(value="Detenido. Configurá la API y la dirección del celular.")
+        ttk.Label(outer, textvariable=self.status, wraplength=580).pack(anchor="w", padx=10, pady=5)
+        ttk.Label(outer, text="Registro").pack(anchor="w", padx=10)
+        self.logbox = tk.Text(outer, height=8, state="disabled", wrap="word", font=("Consolas", 9))
+        self.logbox.pack(fill="both", expand=True, padx=10, pady=(2, 8))
+
+    def _field(self, parent, label, value, show=None):
+        row = ttk.Frame(parent)
+        row.pack(fill="x", pady=3)
+        ttk.Label(row, text=label, width=27).pack(side="left")
+        entry = ttk.Entry(row, show=show)
+        entry.pack(side="left", fill="x", expand=True)
+        entry.insert(0, value)
+        return entry
+
+    def log(self, msg):
+        def write():
+            self.logbox.configure(state="normal")
+            self.logbox.insert("end", time.strftime("[%H:%M:%S] ") + msg + "\n")
+            self.logbox.see("end")
+            self.logbox.configure(state="disabled")
+        self.root.after(0, write)
+
+    def set_status(self, msg):
+        self.root.after(0, lambda: self.status.set(msg))
+
+    def collect(self):
+        self.cfg = {
+            "gemini_api_key": self.api.get().strip(),
+            "gemini_model": self.model.get().strip() or "gemini-2.5-flash",
+            "phone_url": self.phone.get().strip(),
+            "phone_token": self.token.get().strip(),
+            "prompt": self.prompt.get("1.0", "end").strip()
+        }
+        save_config(self.cfg)
+
+    def start(self):
+        try:
+            self.collect()
+            if not self.cfg["gemini_api_key"]:
+                raise ValueError("Ingresá la clave API de Gemini.")
+            if not self.cfg["phone_url"].startswith(("http://", "https://")):
+                raise ValueError("La URL del celular debe comenzar con http:// o https://.")
+            if self.listener:
+                self.listener.stop()
+            self.enabled = True
+            self.listener = mouse.Listener(on_click=self.on_click)
+            self.listener.start()
+            self.set_status("ACTIVO. Esperando clic izquierdo + clic de la ruedita.")
+            self.log("Capturador iniciado. Atajo: izquierdo + central.")
+        except Exception as exc:
+            messagebox.showerror("Noticias", str(exc))
+
+    def stop(self):
+        self.enabled = False
+        if self.listener:
+            self.listener.stop()
+            self.listener = None
+        self.set_status("Detenido.")
+        self.log("Capturador detenido.")
+
+    def on_click(self, x, y, button, pressed):
+        if button not in (mouse.Button.left, mouse.Button.middle):
+            return
+        if pressed:
+            self.pressed.add(button)
+            if self.enabled and not self.busy and mouse.Button.left in self.pressed and mouse.Button.middle in self.pressed:
+                self.busy = True
+                threading.Thread(target=self.process_capture, daemon=True).start()
+        else:
+            self.pressed.discard(button)
+
+    def process_capture(self):
+        try:
+            self.set_status("Capturando pantalla…")
+            time.sleep(0.15)
+            with mss.mss() as sct:
+                shot = sct.grab(sct.monitors[1])
+                img = Image.frombytes("RGB", shot.size, shot.rgb)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=88)
+            self.log(f"Captura realizada ({img.width}×{img.height}). Enviando a Gemini…")
+            client = genai.Client(api_key=self.cfg["gemini_api_key"])
+            response = client.models.generate_content(
+                model=self.cfg["gemini_model"],
+                contents=[
+                    types.Part.from_bytes(data=buf.getvalue(), mime_type="image/jpeg"),
+                    self.cfg["prompt"]
+                ]
+            )
+            raw = (response.text or "").strip().upper()
+            match = re.search(r"\b([ABCDE])\b", raw)
+            if not match:
+                raise ValueError("Gemini no devolvió una letra A–E. Respuesta: " + raw[:120])
+            answer = match.group(1)
+            self.log("Gemini respondió: " + answer)
+            self.set_status("Gemini respondió " + answer + ". Enviando al celular…")
+            self.send_answer(answer)
+        except Exception as exc:
+            self.log("ERROR: " + str(exc))
+            self.set_status("Error: " + str(exc)[:180])
+        finally:
+            self.busy = False
+
+    def send_answer(self, answer):
+        try:
+            self.collect()
+            headers = {"Content-Type": "application/json"}
+            if self.cfg["phone_token"]:
+                headers["Authorization"] = "Bearer " + self.cfg["phone_token"]
+            response = requests.post(
+                self.cfg["phone_url"],
+                json={"command": answer},
+                headers=headers,
+                timeout=5
+            )
+            response.raise_for_status()
+            self.log(f"Orden {answer} enviada al celular (HTTP {response.status_code}).")
+            self.set_status(f"Orden {answer} enviada al celular.")
+        except Exception as exc:
+            self.log("No se pudo enviar al celular: " + str(exc))
+            self.set_status("No se pudo enviar al celular. Revisá IP, puerto y token.")
+
+    def close(self):
+        self.stop()
+        self.root.destroy()
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = NoticiasPortable(root)
+    root.mainloop()
