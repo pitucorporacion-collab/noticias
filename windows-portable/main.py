@@ -28,6 +28,8 @@ def load_config():
         "gemini_model": "gemini-3.5-flash-lite",
         "phone_url": "http://192.168.1.100:8765/command",
         "phone_token": "",
+        "paper_url": "http://192.168.1.100:9000/capture",
+        "paper_token": "",
         "prompt": DEFAULT_PROMPT
     }
     try:
@@ -53,6 +55,8 @@ class NoticiasPortable:
         self.hotkey_listener = None
         self.hotkey_keys = set()
         self.hotkey_fired = False
+        self.ctrl_down = False
+        self.remote_fired = False
         self.pressed = set()
         self.busy = False
         self.enabled = False
@@ -74,6 +78,8 @@ class NoticiasPortable:
         self.model = self._field(form, "Modelo Gemini", self.cfg["gemini_model"])
         self.phone = self._field(form, "Dirección del celular (URL)", self.cfg["phone_url"])
         self.token = self._field(form, "Token del celular", self.cfg["phone_token"], show="•")
+        self.paper_url = self._field(form, "PAPER remoto (URL)", self.cfg["paper_url"])
+        self.paper_token = self._field(form, "Token compartido PAPER", self.cfg["paper_token"], show="•")
 
         ttk.Label(outer, text="Prompt de análisis").pack(anchor="w", **pad)
         self.prompt = tk.Text(outer, height=7, wrap="word", font=("Segoe UI", 9))
@@ -88,7 +94,7 @@ class NoticiasPortable:
         ttk.Button(row, text="Probar vibración (A)", command=lambda: self.send_answer("A")).pack(side="left")
         ttk.Button(row, text="Ocultar", command=self.hide_window).pack(side="right")
 
-        ttk.Label(outer, text="Captura: clic izquierdo + clic central. Para volver a mostrar esta ventana: Ctrl + Alt + Mayús.").pack(anchor="w", padx=10, pady=4)
+        ttk.Label(outer, text="Captura local: clic izquierdo + central. PAPER remoto: Ctrl + clic central. Mostrar ventana: Ctrl + Alt + Mayús.").pack(anchor="w", padx=10, pady=4)
         self.status = tk.StringVar(value="Detenido. Configurá la API y la dirección del celular.")
         ttk.Label(outer, textvariable=self.status, wraplength=580).pack(anchor="w", padx=10, pady=5)
         ttk.Label(outer, text="Registro").pack(anchor="w", padx=10)
@@ -115,6 +121,8 @@ class NoticiasPortable:
         return None
 
     def on_key_press(self, key):
+        if key in (keyboard.Key.ctrl, keyboard.Key.ctrl_l, keyboard.Key.ctrl_r):
+            self.ctrl_down = True
         name = self._modifier_name(key)
         if name:
             self.hotkey_keys.add(name)
@@ -123,6 +131,9 @@ class NoticiasPortable:
             self.root.after(0, self.show_window)
 
     def on_key_release(self, key):
+        if key in (keyboard.Key.ctrl, keyboard.Key.ctrl_l, keyboard.Key.ctrl_r):
+            self.ctrl_down = False
+            self.remote_fired = False
         name = self._modifier_name(key)
         if name:
             self.hotkey_keys.discard(name)
@@ -154,6 +165,8 @@ class NoticiasPortable:
             "gemini_model": self.model.get().strip() or "gemini-3.5-flash-lite",
             "phone_url": self.phone.get().strip(),
             "phone_token": self.token.get().strip(),
+            "paper_url": self.paper_url.get().strip(),
+            "paper_token": self.paper_token.get().strip(),
             "prompt": self.prompt.get("1.0", "end").strip()
         }
         save_config(self.cfg)
@@ -184,15 +197,36 @@ class NoticiasPortable:
         self.log("Capturador detenido.")
 
     def on_click(self, x, y, button, pressed):
+        if button == mouse.Button.middle:
+            if pressed and self.ctrl_down and not self.remote_fired:
+                self.remote_fired = True
+                threading.Thread(target=self.send_paper_capture, daemon=True).start()
+            if not pressed:
+                self.remote_fired = False
         if button not in (mouse.Button.left, mouse.Button.middle):
             return
         if pressed:
             self.pressed.add(button)
-            if self.enabled and not self.busy and mouse.Button.left in self.pressed and mouse.Button.middle in self.pressed:
+            if (not self.ctrl_down and self.enabled and not self.busy
+                    and mouse.Button.left in self.pressed and mouse.Button.middle in self.pressed):
                 self.busy = True
                 threading.Thread(target=self.process_capture, daemon=True).start()
         else:
             self.pressed.discard(button)
+
+    def send_paper_capture(self):
+        try:
+            url = self.cfg.get("paper_url", "").strip()
+            token = self.cfg.get("paper_token", "").strip()
+            if not url.startswith(("http://", "https://")) or not token:
+                raise ValueError("Configurá la URL y el token compartido de PAPER.")
+            response = requests.post(url, headers={"Authorization": "Bearer " + token}, timeout=5)
+            response.raise_for_status()
+            self.log("Solicitud de captura enviada a PAPER.")
+            self.set_status("PAPER recibió la solicitud de captura.")
+        except Exception as exc:
+            self.log("No se pudo solicitar captura a PAPER: " + str(exc))
+            self.set_status("Error al contactar PAPER. Revisá IP, puerto, token y firewall.")
 
     def process_capture(self):
         try:
