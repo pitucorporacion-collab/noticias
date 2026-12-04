@@ -25,7 +25,7 @@ Si no podés determinar una opción con seguridad, respondé únicamente E."""
 def load_config():
     defaults = {
         "gemini_api_key": "",
-        "gemini_model": "gemini-2.5-flash",
+        "gemini_model": "gemini-3.5-flash-lite",
         "phone_url": "http://192.168.1.100:8765/command",
         "phone_token": "",
         "prompt": DEFAULT_PROMPT
@@ -35,6 +35,8 @@ def load_config():
         defaults.update(saved)
     except Exception:
         pass
+    if defaults.get("gemini_model") in ("", "gemini-2.5-flash"):
+        defaults["gemini_model"] = "gemini-3.5-flash-lite"
     return defaults
 
 def save_config(cfg):
@@ -110,7 +112,7 @@ class NoticiasPortable:
     def collect(self):
         self.cfg = {
             "gemini_api_key": self.api.get().strip(),
-            "gemini_model": self.model.get().strip() or "gemini-2.5-flash",
+            "gemini_model": self.model.get().strip() or "gemini-3.5-flash-lite",
             "phone_url": self.phone.get().strip(),
             "phone_token": self.token.get().strip(),
             "prompt": self.prompt.get("1.0", "end").strip()
@@ -164,13 +166,27 @@ class NoticiasPortable:
             img.save(buf, format="JPEG", quality=88)
             self.log(f"Captura realizada ({img.width}×{img.height}). Enviando a Gemini…")
             client = genai.Client(api_key=self.cfg["gemini_api_key"])
-            response = client.models.generate_content(
-                model=self.cfg["gemini_model"],
-                contents=[
-                    types.Part.from_bytes(data=buf.getvalue(), mime_type="image/jpeg"),
-                    self.cfg["prompt"]
-                ]
-            )
+            response = None
+            for attempt, wait_seconds in enumerate((0, 3, 8), start=1):
+                if wait_seconds:
+                    self.log(f"Gemini ocupado. Reintentando en {wait_seconds} segundos ({attempt}/3)…")
+                    time.sleep(wait_seconds)
+                try:
+                    response = client.models.generate_content(
+                        model=self.cfg["gemini_model"],
+                        contents=[
+                            types.Part.from_bytes(data=buf.getvalue(), mime_type="image/jpeg"),
+                            self.cfg["prompt"]
+                        ]
+                    )
+                    break
+                except Exception as api_error:
+                    error_text = str(api_error).upper()
+                    temporary = any(marker in error_text for marker in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "500", "INTERNAL"))
+                    if not temporary or attempt == 3:
+                        raise
+            if response is None:
+                raise RuntimeError("Gemini no devolvió respuesta después de los reintentos.")
             raw = (response.text or "").strip().upper()
             match = re.search(r"\b([ABCDE])\b", raw)
             if not match:
