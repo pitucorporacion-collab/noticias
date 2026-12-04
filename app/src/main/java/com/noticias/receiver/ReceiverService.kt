@@ -134,14 +134,14 @@ class ReceiverService : Service() {
         val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
         if (!vibrator.hasVibrator()) return
 
-        // Android interpreta la primera posición como tiempo APAGADO.
-        // Patrón: inicio inmediato, pulso de 180 ms y pausa de 350 ms.
-        // Así cada letra produce exactamente 1 a 5 pulsos claramente separados.
+        // Android alterna: APAGADO, ENCENDIDO, APAGADO, ENCENDIDO...
+        // Primer valor 0 = empezar inmediatamente; cada pulso dura 50 ms,
+        // con 500 ms de pausa entre pulsos.
         val timings = LongArray(count * 2) { index ->
             when {
                 index == 0 -> 0L
-                index % 2 == 1 -> 180L
-                else -> 350L
+                index % 2 == 1 -> 50L
+                else -> 500L
             }
         }
         vibrator.vibrate(VibrationEffect.createWaveform(timings, -1))
