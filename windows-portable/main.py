@@ -4,6 +4,9 @@ import json
 import re
 import threading
 import time
+import json
+import socket
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import tkinter as tk
 from tkinter import ttk, messagebox
 from pathlib import Path
@@ -30,6 +33,7 @@ def load_config():
         "phone_token": "",
         "paper_url": "http://192.168.1.100:9000/capture",
         "paper_token": "",
+        "paper_return_port": 9001,
         "prompt": DEFAULT_PROMPT
     }
     try:
@@ -60,6 +64,8 @@ class NoticiasPortable:
         self.pressed = set()
         self.busy = False
         self.enabled = False
+        self.paper_return_server = None
+        self.paper_return_thread = None
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.hotkey_listener = keyboard.Listener(on_press=self.on_key_press, on_release=self.on_key_release)
@@ -80,6 +86,7 @@ class NoticiasPortable:
         self.token = self._field(form, "Token del celular", self.cfg["phone_token"], show="•")
         self.paper_url = self._field(form, "PAPER remoto (URL)", self.cfg["paper_url"])
         self.paper_token = self._field(form, "Token compartido PAPER", self.cfg["paper_token"], show="•")
+        self.paper_return_port = self._field(form, "Puerto de retorno PAPER", str(self.cfg["paper_return_port"]))
 
         ttk.Label(outer, text="Prompt de análisis").pack(anchor="w", **pad)
         self.prompt = tk.Text(outer, height=7, wrap="word", font=("Segoe UI", 9))
@@ -167,6 +174,7 @@ class NoticiasPortable:
             "phone_token": self.token.get().strip(),
             "paper_url": self.paper_url.get().strip(),
             "paper_token": self.paper_token.get().strip(),
+            "paper_return_port": int(self.paper_return_port.get().strip() or "9001"),
             "prompt": self.prompt.get("1.0", "end").strip()
         }
         save_config(self.cfg)
@@ -183,13 +191,78 @@ class NoticiasPortable:
             self.enabled = True
             self.listener = mouse.Listener(on_click=self.on_click)
             self.listener.start()
-            self.set_status("ACTIVO. Esperando clic izquierdo + clic de la ruedita.")
+            self.start_paper_return_server()
+            self.set_status("ACTIVO. Esperando capturas y devoluciones de PAPER.")
             self.log("Capturador iniciado. Atajo: izquierdo + central.")
         except Exception as exc:
             messagebox.showerror("Noticias", str(exc))
 
+    def start_paper_return_server(self):
+        token = self.cfg.get("paper_token", "").strip()
+        if not token or not self.cfg.get("paper_url", "").strip():
+            self.log("Retorno PAPER desactivado: configurá URL y token de PAPER para habilitarlo.")
+            return
+        if self.paper_return_server:
+            return
+        port = int(self.cfg.get("paper_return_port", 9001))
+        app = self
+        class ResultHandler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                if self.path != "/result":
+                    self.send_error(404)
+                    return
+                if self.headers.get("Authorization", "") != "Bearer " + token:
+                    self.send_error(401)
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length <= 0 or length > 262144:
+                        self.send_error(413)
+                        return
+                    payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                    result_text = str(payload.get("text", ""))[:20000]
+                    signal = str(payload.get("signal", "")).upper()
+                    if not result_text:
+                        self.send_error(400, "Missing result text")
+                        return
+                    self.send_response(202)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"received":true}')
+                    app.log("Resultado recibido desde PAPER: " + result_text[:500].replace("\n", " "))
+                    if signal in ("A", "B", "C", "D", "E"):
+                        app.log("Señal de PAPER: " + signal + ". Enviando al celular.")
+                        app.send_answer(signal)
+                    else:
+                        app.log("PAPER devolvió el análisis sin señal A–E; no se envió vibración.")
+                        app.set_status("PAPER devolvió el análisis, pero no una señal A–E.")
+                except Exception as exc:
+                    app.log("Error procesando devolución de PAPER: " + str(exc))
+                    self.send_error(400, "Invalid result payload")
+            def log_message(self, *_args):
+                pass
+        self.paper_return_server = HTTPServer(("0.0.0.0", port), ResultHandler)
+        self.paper_return_thread = threading.Thread(target=self.paper_return_server.serve_forever, daemon=True)
+        self.paper_return_thread.start()
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.connect(("8.8.8.8", 80))
+            local_ip = sock.getsockname()[0]
+            sock.close()
+        except Exception:
+            local_ip = "IP-DE-NOTICIAS"
+        self.log(f"Retorno PAPER activo: http://{local_ip}:{port}/result")
+
+    def stop_paper_return_server(self):
+        if self.paper_return_server:
+            self.paper_return_server.shutdown()
+            self.paper_return_server.server_close()
+            self.paper_return_server = None
+            self.log("Servidor de retorno PAPER detenido.")
+
     def stop(self):
         self.enabled = False
+        self.stop_paper_return_server()
         if self.listener:
             self.listener.stop()
             self.listener = None
@@ -294,6 +367,7 @@ class NoticiasPortable:
 
     def close(self):
         self.stop()
+        self.stop_paper_return_server()
         if self.hotkey_listener:
             self.hotkey_listener.stop()
             self.hotkey_listener = None
