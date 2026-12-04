@@ -276,7 +276,7 @@ class PaperApp:
             return "sin configurar: falta URL de retorno"
         if not url.startswith(("http://", "https://")) or len(token) < 8:
             return "configuración incompleta: revisá URL y token compartido"
-        match = re.search(r"^\s*SEÑAL\s*:\s*([ABCDE])\s*$", answer, re.IGNORECASE | re.MULTILINE)
+        match = re.search(r"\bSEÑAL\s*:\s*([ABCDE])\b", answer, re.IGNORECASE)
         signal = match.group(1).upper() if match else None
         payload = json.dumps({"text": answer, "signal": signal}).encode("utf-8")
         request = urllib.request.Request(url, data=payload, headers={
