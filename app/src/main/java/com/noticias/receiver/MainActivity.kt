@@ -16,6 +16,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.Charset
 import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
@@ -111,7 +112,7 @@ class MainActivity : Activity() {
                 if (count < 0) break
                 offset += count
             }
-            val command = body.toString(Charsets.UTF_8).trim().uppercase()
+            val command = try {\n                JSONObject(body.toString(Charsets.UTF_8)).optString("command").trim().uppercase()\n            } catch (_: Exception) { "" }
             val valid = requestLine.startsWith("POST /command ") &&
                 auth == "Bearer $expectedToken" && command in listOf("A", "B", "C", "D", "E")
             val response = if (valid) "200 OK" else "401 Unauthorized"
