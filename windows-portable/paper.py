@@ -34,8 +34,8 @@ class PaperApp:
     def __init__(self, root):
         self.root = root
         self.root.title("PAPER — Capturador y analizador")
-        self.root.geometry("1040x760")
-        self.root.minsize(820, 620)
+        self.root.geometry("900x620")
+        self.root.minsize(760, 520)
         self.settings = load_settings()
         self.cap = None
         self.camera_index = int(self.settings.get("camera", 0))
@@ -53,70 +53,69 @@ class PaperApp:
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
     def _build(self):
-        outer = ttk.Frame(self.root, padding=12)
+        outer = ttk.Frame(self.root, padding=9)
         outer.pack(fill="both", expand=True)
-        ttk.Label(outer, text="PAPER", font=("Segoe UI", 22, "bold")).pack(anchor="w")
-        ttk.Label(outer, text="Capturá una imagen, analizala con Gemini y consultá el resultado.",
-                  foreground="#555").pack(anchor="w", pady=(0, 10))
+        header = ttk.Frame(outer); header.pack(fill="x")
+        ttk.Label(header, text="PAPER", font=("Segoe UI", 19, "bold")).pack(side="left")
+        self.api_status = tk.StringVar(value="API: esperando una captura")
+        ttk.Label(header, textvariable=self.api_status, foreground="#245a9a").pack(side="right")
 
-        config = ttk.LabelFrame(outer, text="Configuración", padding=8)
-        config.pack(fill="x")
-        row = ttk.Frame(config); row.pack(fill="x", pady=3)
-        ttk.Label(row, text="Clave API Gemini", width=18).pack(side="left")
+        config = ttk.LabelFrame(outer, text="Gemini y cámara", padding=6)
+        config.pack(fill="x", pady=(5, 4))
+        row = ttk.Frame(config); row.pack(fill="x", pady=2)
+        ttk.Label(row, text="Clave API", width=12).pack(side="left")
         self.api = ttk.Entry(row, show="•"); self.api.pack(side="left", fill="x", expand=True)
         self.api.insert(0, self.settings.get("api_key", ""))
-        row = ttk.Frame(config); row.pack(fill="x", pady=3)
-        ttk.Label(row, text="Modelo", width=18).pack(side="left")
-        self.model = ttk.Entry(row); self.model.pack(side="left", fill="x", expand=True)
+        ttk.Label(row, text="Modelo", padding=(8, 0, 0, 0)).pack(side="left")
+        self.model = ttk.Entry(row, width=25); self.model.pack(side="left")
         self.model.insert(0, self.settings.get("model", "gemini-3.5-flash-lite"))
-        row = ttk.Frame(config); row.pack(fill="x", pady=3)
-        ttk.Label(row, text="Cámara", width=18).pack(side="left")
+        row = ttk.Frame(config); row.pack(fill="x", pady=2)
+        ttk.Label(row, text="Cámara", width=12).pack(side="left")
         self.camera_var = tk.StringVar()
-        self.camera_box = ttk.Combobox(row, textvariable=self.camera_var, state="readonly", width=35)
+        self.camera_box = ttk.Combobox(row, textvariable=self.camera_var, state="readonly", width=24)
         self.camera_box.pack(side="left")
         self.camera_box.bind("<<ComboboxSelected>>", self.select_camera)
-        ttk.Button(row, text="Buscar cámaras", command=self.refresh_cameras).pack(side="left", padx=8)
+        ttk.Button(row, text="Buscar cámaras", command=self.refresh_cameras).pack(side="left", padx=6)
+        ttk.Label(row, text="Atajo: Ctrl + ruedita", foreground="#555").pack(side="right")
 
-        remote = ttk.LabelFrame(outer, text="Control remoto por red local", padding=8)
-        remote.pack(fill="x", pady=(8, 0))
-        row = ttk.Frame(remote); row.pack(fill="x", pady=2)
-        ttk.Label(row, text="Puerto", width=18).pack(side="left")
-        self.remote_port = ttk.Entry(row, width=8); self.remote_port.pack(side="left")
+        remote = ttk.LabelFrame(outer, text="Recepción remota", padding=6)
+        remote.pack(fill="x")
+        row = ttk.Frame(remote); row.pack(fill="x")
+        ttk.Label(row, text="Puerto").pack(side="left")
+        self.remote_port = ttk.Entry(row, width=7); self.remote_port.pack(side="left", padx=(4, 10))
         self.remote_port.insert(0, str(self.settings.get("remote_port", 9000)))
-        ttk.Label(row, text="Token compartido", padding=(12, 0, 0, 0)).pack(side="left")
-        self.remote_token = ttk.Entry(row, show="•"); self.remote_token.pack(side="left", fill="x", expand=True)
+        ttk.Label(row, text="Token").pack(side="left")
+        self.remote_token = ttk.Entry(row, show="•"); self.remote_token.pack(side="left", fill="x", expand=True, padx=5)
         self.remote_token.insert(0, self.settings.get("remote_token", ""))
         self.remote_button = ttk.Button(row, text="Activar recepción", command=self.start_remote)
-        self.remote_button.pack(side="left", padx=8)
+        self.remote_button.pack(side="right")
         self.remote_info = tk.StringVar(value="Recepción remota desactivada.")
-        ttk.Label(remote, textvariable=self.remote_info, foreground="#555").pack(anchor="w")
+        ttk.Label(remote, textvariable=self.remote_info, foreground="#555").pack(anchor="w", pady=(3, 0))
 
         body = ttk.Panedwindow(outer, orient="horizontal")
-        body.pack(fill="both", expand=True, pady=10)
-        left = ttk.Frame(body); right = ttk.Frame(body)
+        body.pack(fill="both", expand=True, pady=6)
+        left = ttk.Frame(body, padding=(0, 0, 5, 0))
+        right = ttk.Frame(body, padding=(5, 0, 0, 0))
         body.add(left, weight=1); body.add(right, weight=1)
-        ttk.Label(left, text="Vista previa de cámara", font=("Segoe UI", 11, "bold")).pack(anchor="w")
-        self.preview = ttk.Label(left, text="Seleccioná una cámara para iniciar la vista previa",
-                                 anchor="center", relief="solid")
-        self.preview.pack(fill="both", expand=True, pady=5)
-        actions = ttk.Frame(left); actions.pack(fill="x", pady=5)
-        ttk.Button(actions, text="Tomar fotografía", command=self.capture).pack(side="left")
-        ttk.Button(actions, text="Analizar última foto", command=self.analyze_last).pack(side="left", padx=8)
-        ttk.Label(left, text="Atajo: mantené Ctrl y presioná la ruedita del mouse.",
-                  foreground="#555").pack(anchor="w", pady=3)
-
-        ttk.Label(right, text="Imagen capturada", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        ttk.Label(left, text="Cámara en vivo", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        self.preview = ttk.Label(left, text="Buscando cámara…", anchor="center", relief="solid")
+        self.preview.pack(fill="both", expand=True, pady=3)
+        ttk.Button(left, text="Tomar fotografía y analizar", command=self.capture).pack(anchor="w", pady=3)
+        ttk.Label(right, text="Última captura", font=("Segoe UI", 10, "bold")).pack(anchor="w")
         self.image_view = ttk.Label(right, text="Todavía no hay fotografía", anchor="center", relief="solid")
-        self.image_view.pack(fill="both", expand=True, pady=5)
-        ttk.Label(right, text="Instrucciones para el análisis").pack(anchor="w")
-        self.prompt = tk.Text(right, height=5, wrap="word", font=("Segoe UI", 9))
-        self.prompt.pack(fill="x", pady=4)
-        self.prompt.insert("1.0", self.settings.get("prompt", DEFAULT_PROMPT))
-        ttk.Label(right, text="Resultado de Gemini", font=("Segoe UI", 11, "bold")).pack(anchor="w", pady=(8, 2))
-        self.result = tk.Text(right, height=10, wrap="word", font=("Segoe UI", 10))
+        self.image_view.pack(fill="both", expand=True, pady=3)
+        ttk.Label(right, text="Resultado de Gemini", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(4, 1))
+        self.result = tk.Text(right, height=8, wrap="word", font=("Segoe UI", 10))
         self.result.pack(fill="both", expand=True)
-        self.status = tk.StringVar(value="Listo. Buscá una cámara para comenzar.")
-        ttk.Label(outer, textvariable=self.status, wraplength=980).pack(anchor="w", pady=(5, 0))
+        self.result.insert("1.0", "El resultado del análisis aparecerá aquí.")
+
+        prompt_frame = ttk.LabelFrame(outer, text="Instrucciones para Gemini (opcional)", padding=4)
+        prompt_frame.pack(fill="x", pady=(3, 0))
+        self.prompt = tk.Text(prompt_frame, height=2, wrap="word", font=("Segoe UI", 8))
+        self.prompt.pack(fill="x")
+        self.prompt.insert("1.0", self.settings.get("prompt", DEFAULT_PROMPT))
+        self.status = tk.StringVar(value="Listo. Configurá Gemini y activá la recepción si vas a usar otra PC.")
+        ttk.Label(outer, textvariable=self.status, wraplength=860, foreground="#333").pack(anchor="w", pady=(4, 0))
 
     def save_settings(self):
         self.settings = {
@@ -176,7 +175,7 @@ class PaperApp:
             ok, frame = self.cap.read()
             if ok:
                 self.last_frame = frame
-                self._show_frame(frame, self.preview, (500, 380))
+                self._show_frame(frame, self.preview, (390, 250))
         self.root.after(40, self.update_preview)
 
     def _show_frame(self, frame, target, bounds):
@@ -199,8 +198,9 @@ class PaperApp:
         CAPTURES.mkdir(exist_ok=True)
         self.last_path = CAPTURES / ("PAPER_" + datetime.now().strftime("%Y%m%d_%H%M%S") + ".jpg")
         cv2.imwrite(str(self.last_path), self.last_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 94])
-        self._show_frame(self.last_frame, self.image_view, (500, 330))
+        self._show_frame(self.last_frame, self.image_view, (390, 210))
         self.status.set(f"Fotografía guardada: {self.last_path.name}")
+        self.api_status.set("API: preparando imagen para Gemini…")
         self.analyze_last()
 
     def analyze_last(self):
@@ -215,13 +215,16 @@ class PaperApp:
             return
         self.save_settings()
         self.busy = True
+        self.api_status.set("API: enviando imagen a " + (self.model.get().strip() or "gemini-3.5-flash-lite") + "…")
         self.result.delete("1.0", "end")
-        self.result.insert("end", "Analizando imagen…")
+        self.result.insert("end", "Esperando respuesta de Gemini…")
         threading.Thread(target=self._analyze_worker, args=(str(self.last_path), api_key,
                             self.model.get().strip() or "gemini-3.5-flash-lite",
                             self.prompt.get("1.0", "end").strip()), daemon=True).start()
 
     def _analyze_worker(self, path, api_key, model, prompt):
+        started = time.monotonic()
+        self.root.after(0, lambda: self.status.set("Enviando fotografía a Gemini…"))
         try:
             data = Path(path).read_bytes()
             client = genai.Client(api_key=api_key)
@@ -230,17 +233,32 @@ class PaperApp:
                 contents=[types.Part.from_bytes(data=data, mime_type="image/jpeg"), prompt]
             )
             answer = (response.text or "").strip() or "Gemini no devolvió texto."
-            self.root.after(0, lambda: self._show_result(answer))
+            elapsed = time.monotonic() - started
+            usage = getattr(response, "usage_metadata", None)
+            usage_text = ""
+            if usage:
+                total = getattr(usage, "total_token_count", None)
+                if total is not None:
+                    usage_text = f" | tokens: {total}"
+            self.root.after(0, lambda: self._show_result(answer, model, elapsed, usage_text))
         except Exception as exc:
             error = str(exc)
-            self.root.after(0, lambda: self._show_result("Error al analizar: " + error))
+            elapsed = time.monotonic() - started
+            self.root.after(0, lambda: self._show_error(error, model, elapsed))
         finally:
             self.busy = False
 
-    def _show_result(self, text):
+    def _show_result(self, text, model, elapsed, usage_text=""):
         self.result.delete("1.0", "end")
         self.result.insert("1.0", text)
-        self.status.set("Análisis terminado.")
+        self.api_status.set(f"API: respuesta recibida · {model} · {elapsed:.1f} s{usage_text}")
+        self.status.set("Análisis terminado correctamente.")
+
+    def _show_error(self, error, model, elapsed):
+        self.result.delete("1.0", "end")
+        self.result.insert("1.0", "No se pudo completar el análisis.\\n\\n" + error)
+        self.api_status.set(f"API: ERROR · {model} · {elapsed:.1f} s")
+        self.status.set("Falló la consulta a Gemini. Revisá conexión, clave, cuota y modelo.")
 
     def _start_hotkeys(self):
         def key_down(key):
@@ -282,6 +300,8 @@ class PaperApp:
                         self.send_error(401)
                         return
                     app.root.after(0, app.capture)
+                    app.root.after(0, lambda: app.status.set("Solicitud remota recibida desde NOTICIAS."))
+                    app.root.after(0, lambda: app.api_status.set("API: captura remota recibida; esperando análisis…"))
                     self.send_response(202)
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
