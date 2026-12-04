@@ -112,7 +112,9 @@ class MainActivity : Activity() {
                 if (count < 0) break
                 offset += count
             }
-            val command = try {\n                JSONObject(body.toString(Charsets.UTF_8)).optString("command").trim().uppercase()\n            } catch (_: Exception) { "" }
+            val command = try {
+                JSONObject(body.toString(Charsets.UTF_8)).optString("command").trim().uppercase()
+            } catch (_: Exception) { "" }
             val valid = requestLine.startsWith("POST /command ") &&
                 auth == "Bearer $expectedToken" && command in listOf("A", "B", "C", "D", "E")
             val response = if (valid) "200 OK" else "401 Unauthorized"
