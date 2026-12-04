@@ -133,7 +133,8 @@ class ReceiverService : Service() {
     private fun vibratePhone(count: Int) {
         val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
         if (!vibrator.hasVibrator()) return
-        val timings = LongArray(count * 2) { index -> if (index % 2 == 0) 120L else 180L }
+        // 120 ms de pulso y 500 ms de pausa entre vibraciones.
+        val timings = LongArray(count * 2) { index -> if (index % 2 == 0) 120L else 500L }
         vibrator.vibrate(VibrationEffect.createWaveform(timings, -1))
     }
 
