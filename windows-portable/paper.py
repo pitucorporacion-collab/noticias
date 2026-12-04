@@ -2,6 +2,8 @@ import json
 import threading
 import time
 import socket
+import urllib.request
+import re
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from datetime import datetime
 from pathlib import Path
@@ -23,7 +25,7 @@ DEFAULT_PROMPT = (
 )
 
 def load_settings():
-    data = {"api_key": "", "model": "gemini-3.5-flash-lite", "prompt": DEFAULT_PROMPT, "camera": 0, "remote_token": "", "remote_port": 9000}
+    data = {"api_key": "", "model": "gemini-3.5-flash-lite", "prompt": DEFAULT_PROMPT, "camera": 0, "remote_token": "", "remote_port": 9000, "return_url": ""}
     try:
         data.update(json.loads(CONFIG.read_text(encoding="utf-8")))
     except Exception:
@@ -91,6 +93,11 @@ class PaperApp:
         self.remote_button.pack(side="right")
         self.remote_info = tk.StringVar(value="Recepción remota desactivada.")
         ttk.Label(remote, textvariable=self.remote_info, foreground="#555").pack(anchor="w", pady=(3, 0))
+        return_row = ttk.Frame(remote); return_row.pack(fill="x", pady=(4, 0))
+        ttk.Label(return_row, text="Devolver resultado a NOTICIAS", width=27).pack(side="left")
+        self.return_url = ttk.Entry(return_row)
+        self.return_url.pack(side="left", fill="x", expand=True)
+        self.return_url.insert(0, self.settings.get("return_url", ""))
 
         body = ttk.Panedwindow(outer, orient="horizontal")
         body.pack(fill="both", expand=True, pady=6)
@@ -124,7 +131,8 @@ class PaperApp:
             "prompt": self.prompt.get("1.0", "end").strip(),
             "camera": self.camera_index,
             "remote_token": self.remote_token.get().strip(),
-            "remote_port": int(self.remote_port.get().strip() or "9000")
+            "remote_port": int(self.remote_port.get().strip() or "9000"),
+            "return_url": self.return_url.get().strip()
         }
         CONFIG.write_text(json.dumps(self.settings, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -230,10 +238,14 @@ class PaperApp:
             client = genai.Client(api_key=api_key)
             response = client.models.generate_content(
                 model=model,
-                contents=[types.Part.from_bytes(data=data, mime_type="image/jpeg"), prompt]
+                contents=[
+                    types.Part.from_bytes(data=data, mime_type="image/jpeg"),
+                    prompt + "\n\nFORMATO DE DEVOLUCIÓN PARA ACCESIBILIDAD: Conservá tu explicación habitual. Si la imagen contiene una pregunta de opción múltiple con opciones A, B, C, D o E y podés determinar la opción, agregá al final una línea independiente exactamente así: SEÑAL: A (reemplazá A por la letra correspondiente). Si no hay una opción múltiple clara o no podés determinarla, agregá exactamente: SEÑAL: N. No inventes una letra."
+                ]
             )
             answer = (response.text or "").strip() or "Gemini no devolvió texto."
             elapsed = time.monotonic() - started
+            self._send_result_to_noticias(answer)
             usage = getattr(response, "usage_metadata", None)
             usage_text = ""
             if usage:
@@ -247,6 +259,31 @@ class PaperApp:
             self.root.after(0, lambda: self._show_error(error, model, elapsed))
         finally:
             self.busy = False
+
+    def _send_result_to_noticias(self, answer):
+        url = self.return_url.get().strip()
+        token = self.remote_token.get().strip()
+        if not url:
+            self.root.after(0, lambda: self.api_status.set("API: análisis listo; falta configurar la URL de retorno a NOTICIAS"))
+            return
+        if not url.startswith(("http://", "https://")) or len(token) < 8:
+            self.root.after(0, lambda: self.api_status.set("API: análisis listo; revisá URL de retorno y token compartido"))
+            return
+        match = re.search(r"^\s*SEÑAL\s*:\s*([ABCDE])\s*$", answer, re.IGNORECASE | re.MULTILINE)
+        signal = match.group(1).upper() if match else None
+        payload = json.dumps({"text": answer, "signal": signal}).encode("utf-8")
+        request = urllib.request.Request(url, data=payload, headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + token
+        }, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=8) as response:
+                if response.status not in (200, 202):
+                    raise RuntimeError("NOTICIAS respondió HTTP " + str(response.status))
+            self.root.after(0, lambda: self.status.set("Resultado enviado a NOTICIAS."))
+        except Exception as exc:
+            error = str(exc)
+            self.root.after(0, lambda: self.status.set("No se pudo devolver el resultado a NOTICIAS: " + error[:160]))
 
     def _show_result(self, text, model, elapsed, usage_text=""):
         self.result.delete("1.0", "end")
