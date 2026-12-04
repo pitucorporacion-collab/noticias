@@ -19,9 +19,10 @@ APP_DIR = Path(__file__).resolve().parent
 CONFIG = APP_DIR / "paper-settings.json"
 CAPTURES = APP_DIR / "capturas"
 DEFAULT_PROMPT = (
-    "Analiza esta fotografía con atención. Describe qué se ve, transcribe el texto "
-    "importante y explica los conceptos relevantes de forma clara para estudiar. "
-    "Si hay una pregunta, explica cómo razonarla y señala cualquier ambigüedad."
+    "Analiza la fotografía y responde de forma MUY CONCISA. "
+    "Si hay una pregunta de opción múltiple, identifica la opción correcta. "
+    "No describas la imagen, no transcribas todo el enunciado y no expliques el razonamiento. "
+    "La respuesta debe ser únicamente la letra de la opción."
 )
 
 def load_settings():
@@ -240,7 +241,7 @@ class PaperApp:
                 model=model,
                 contents=[
                     types.Part.from_bytes(data=data, mime_type="image/jpeg"),
-                    prompt + "\n\nFORMATO DE DEVOLUCIÓN PARA ACCESIBILIDAD: Conservá tu explicación habitual. Si la imagen contiene una pregunta de opción múltiple con opciones A, B, C, D o E y podés determinar la opción, agregá al final una línea independiente exactamente así: SEÑAL: A (reemplazá A por la letra correspondiente). Si no hay una opción múltiple clara o no podés determinarla, agregá exactamente: SEÑAL: N. No inventes una letra."
+                    prompt + "\n\nFORMATO OBLIGATORIO: Respondé sin explicación ni descripción. Para una pregunta de opción múltiple, devolvé exactamente dos líneas: RESPUESTA: A y SEÑAL: A (reemplazá A por la opción correcta). Si no podés determinar la opción con claridad, devolvé exactamente: RESPUESTA: INDETERMINADA y SEÑAL: N. No agregues ningún otro texto."
                 ]
             )
             answer = (response.text or "").strip() or "Gemini no devolvió texto."
