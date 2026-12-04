@@ -245,14 +245,14 @@ class PaperApp:
             )
             answer = (response.text or "").strip() or "Gemini no devolvió texto."
             elapsed = time.monotonic() - started
-            self._send_result_to_noticias(answer)
+            callback_status = self._send_result_to_noticias(answer)
             usage = getattr(response, "usage_metadata", None)
             usage_text = ""
             if usage:
                 total = getattr(usage, "total_token_count", None)
                 if total is not None:
                     usage_text = f" | tokens: {total}"
-            self.root.after(0, lambda: self._show_result(answer, model, elapsed, usage_text))
+            self.root.after(0, lambda: self._show_result(answer, model, elapsed, usage_text, callback_status))
         except Exception as exc:
             error = str(exc)
             elapsed = time.monotonic() - started
@@ -264,11 +264,9 @@ class PaperApp:
         url = self.settings.get("return_url", "").strip()
         token = self.settings.get("remote_token", "").strip()
         if not url:
-            self.root.after(0, lambda: self.api_status.set("API: análisis listo; falta configurar la URL de retorno a NOTICIAS"))
-            return
+            return "sin configurar: falta URL de retorno"
         if not url.startswith(("http://", "https://")) or len(token) < 8:
-            self.root.after(0, lambda: self.api_status.set("API: análisis listo; revisá URL de retorno y token compartido"))
-            return
+            return "configuración incompleta: revisá URL y token compartido"
         match = re.search(r"^\s*SEÑAL\s*:\s*([ABCDE])\s*$", answer, re.IGNORECASE | re.MULTILINE)
         signal = match.group(1).upper() if match else None
         payload = json.dumps({"text": answer, "signal": signal}).encode("utf-8")
@@ -280,16 +278,15 @@ class PaperApp:
             with urllib.request.urlopen(request, timeout=8) as response:
                 if response.status not in (200, 202):
                     raise RuntimeError("NOTICIAS respondió HTTP " + str(response.status))
-            self.root.after(0, lambda: self.status.set("Resultado enviado a NOTICIAS."))
+            return "devolución enviada a NOTICIAS"
         except Exception as exc:
-            error = str(exc)
-            self.root.after(0, lambda: self.status.set("No se pudo devolver el resultado a NOTICIAS: " + error[:160]))
+            return "falló devolución a NOTICIAS: " + str(exc)[:120]
 
-    def _show_result(self, text, model, elapsed, usage_text=""):
+    def _show_result(self, text, model, elapsed, usage_text="", callback_status="sin configurar"):
         self.result.delete("1.0", "end")
         self.result.insert("1.0", text)
         self.api_status.set(f"API: respuesta recibida · {model} · {elapsed:.1f} s{usage_text}")
-        self.status.set("Análisis terminado correctamente.")
+        self.status.set("Análisis terminado; " + callback_status + ".")
 
     def _show_error(self, error, model, elapsed):
         self.result.delete("1.0", "end")
