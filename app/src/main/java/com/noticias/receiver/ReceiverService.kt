@@ -133,8 +133,17 @@ class ReceiverService : Service() {
     private fun vibratePhone(count: Int) {
         val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
         if (!vibrator.hasVibrator()) return
-        // 50 ms de pulso corto y 500 ms de pausa entre vibraciones.
-        val timings = LongArray(count * 2) { index -> if (index % 2 == 0) 50L else 500L }
+
+        // Android interpreta la primera posición como tiempo APAGADO.
+        // Patrón: inicio inmediato, pulso de 180 ms y pausa de 350 ms.
+        // Así cada letra produce exactamente 1 a 5 pulsos claramente separados.
+        val timings = LongArray(count * 2) { index ->
+            when {
+                index == 0 -> 0L
+                index % 2 == 1 -> 180L
+                else -> 350L
+            }
+        }
         vibrator.vibrate(VibrationEffect.createWaveform(timings, -1))
     }
 
