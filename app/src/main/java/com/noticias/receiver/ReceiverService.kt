@@ -135,12 +135,12 @@ class ReceiverService : Service() {
         if (!vibrator.hasVibrator()) return
 
         // Android alterna: APAGADO, ENCENDIDO, APAGADO, ENCENDIDO...
-        // Primer valor 0 = empezar inmediatamente; cada pulso dura 20 ms,
+        // Primer valor 0 = empezar inmediatamente; cada pulso dura 50 ms,
         // con 500 ms de pausa entre pulsos.
         val timings = LongArray(count * 2) { index ->
             when {
                 index == 0 -> 0L
-                index % 2 == 1 -> 20L
+                index % 2 == 1 -> 50L
                 else -> 500L
             }
         }
