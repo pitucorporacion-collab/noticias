@@ -1,6 +1,8 @@
 import json
 import threading
 import time
+import socket
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
@@ -21,7 +23,7 @@ DEFAULT_PROMPT = (
 )
 
 def load_settings():
-    data = {"api_key": "", "model": "gemini-3.5-flash-lite", "prompt": DEFAULT_PROMPT, "camera": 0}
+    data = {"api_key": "", "model": "gemini-3.5-flash-lite", "prompt": DEFAULT_PROMPT, "camera": 0, "remote_token": "", "remote_port": 9000}
     try:
         data.update(json.loads(CONFIG.read_text(encoding="utf-8")))
     except Exception:
@@ -44,6 +46,7 @@ class PaperApp:
         self.ctrl_down = False
         self.middle_down = False
         self.hotkey_fired = False
+        self.remote_server = None
         self._build()
         self.refresh_cameras()
         self._start_hotkeys()
@@ -73,6 +76,20 @@ class PaperApp:
         self.camera_box.pack(side="left")
         self.camera_box.bind("<<ComboboxSelected>>", self.select_camera)
         ttk.Button(row, text="Buscar cámaras", command=self.refresh_cameras).pack(side="left", padx=8)
+
+        remote = ttk.LabelFrame(outer, text="Control remoto por red local", padding=8)
+        remote.pack(fill="x", pady=(8, 0))
+        row = ttk.Frame(remote); row.pack(fill="x", pady=2)
+        ttk.Label(row, text="Puerto", width=18).pack(side="left")
+        self.remote_port = ttk.Entry(row, width=8); self.remote_port.pack(side="left")
+        self.remote_port.insert(0, str(self.settings.get("remote_port", 9000)))
+        ttk.Label(row, text="Token compartido", padding=(12, 0, 0, 0)).pack(side="left")
+        self.remote_token = ttk.Entry(row, show="•"); self.remote_token.pack(side="left", fill="x", expand=True)
+        self.remote_token.insert(0, self.settings.get("remote_token", ""))
+        self.remote_button = ttk.Button(row, text="Activar recepción", command=self.start_remote)
+        self.remote_button.pack(side="left", padx=8)
+        self.remote_info = tk.StringVar(value="Recepción remota desactivada.")
+        ttk.Label(remote, textvariable=self.remote_info, foreground="#555").pack(anchor="w")
 
         body = ttk.Panedwindow(outer, orient="horizontal")
         body.pack(fill="both", expand=True, pady=10)
@@ -106,7 +123,9 @@ class PaperApp:
             "api_key": self.api.get().strip(),
             "model": self.model.get().strip() or "gemini-3.5-flash-lite",
             "prompt": self.prompt.get("1.0", "end").strip(),
-            "camera": self.camera_index
+            "camera": self.camera_index,
+            "remote_token": self.remote_token.get().strip(),
+            "remote_port": int(self.remote_port.get().strip() or "9000")
         }
         CONFIG.write_text(json.dumps(self.settings, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -242,7 +261,60 @@ class PaperApp:
         self.key_listener.start()
         self.mouse_listener.start()
 
+    def start_remote(self):
+        if self.remote_server:
+            return
+        token = self.remote_token.get().strip()
+        if len(token) < 8:
+            messagebox.showwarning("PAPER", "Usá un token compartido de al menos 8 caracteres.")
+            return
+        try:
+            port = int(self.remote_port.get().strip())
+            if not 1 <= port <= 65535:
+                raise ValueError("Puerto fuera de rango.")
+            app = self
+            class CaptureHandler(BaseHTTPRequestHandler):
+                def do_POST(self):
+                    if self.path != "/capture":
+                        self.send_error(404)
+                        return
+                    if self.headers.get("Authorization", "") != "Bearer " + token:
+                        self.send_error(401)
+                        return
+                    app.root.after(0, app.capture)
+                    self.send_response(202)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"accepted":true}')
+                def log_message(self, *_args):
+                    pass
+            self.save_settings()
+            self.remote_server = HTTPServer(("0.0.0.0", port), CaptureHandler)
+            threading.Thread(target=self.remote_server.serve_forever, daemon=True).start()
+            try:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                sock.connect(("8.8.8.8", 80))
+                local_ip = sock.getsockname()[0]
+                sock.close()
+            except Exception:
+                local_ip = "IP-DE-PAPER"
+            self.remote_info.set(f"ACTIVO: http://{local_ip}:{port}/capture | Esperando solicitudes autenticadas.")
+            self.remote_button.configure(text="Desactivar recepción", command=self.stop_remote)
+            self.status.set("PAPER listo para recibir capturas desde la red local.")
+        except Exception as exc:
+            self.remote_server = None
+            messagebox.showerror("PAPER", "No se pudo activar la recepción: " + str(exc))
+
+    def stop_remote(self):
+        if self.remote_server:
+            self.remote_server.shutdown()
+            self.remote_server.server_close()
+            self.remote_server = None
+        self.remote_info.set("Recepción remota desactivada.")
+        self.remote_button.configure(text="Activar recepción", command=self.start_remote)
+
     def close(self):
+        self.stop_remote()
         self.running = False
         for name in ("key_listener", "mouse_listener"):
             listener = getattr(self, name, None)
