@@ -221,7 +221,10 @@ class NoticiasPortable:
                         return
                     payload = json.loads(self.rfile.read(length).decode("utf-8"))
                     result_text = str(payload.get("text", ""))[:20000]
-                    signal = str(payload.get("signal", "")).upper()
+                    signal = str(payload.get("signal", "")).strip().upper()
+                    if signal not in ("A", "B", "C", "D", "E"):
+                        text_match = re.search(r"\\bSEÑAL\\s*:\\s*([ABCDE])\\b", result_text, re.IGNORECASE)
+                        signal = text_match.group(1).upper() if text_match else ""
                     if not result_text:
                         self.send_error(400, "Missing result text")
                         return
