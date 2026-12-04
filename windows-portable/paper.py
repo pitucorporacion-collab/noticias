@@ -31,6 +31,14 @@ def load_settings():
         data.update(json.loads(CONFIG.read_text(encoding="utf-8")))
     except Exception:
         pass
+    # Migra la instrucción anterior, extensa, al nuevo formato conciso.
+    old_prompt = (
+        "Analiza esta fotografía con atención. Describe qué se ve, transcribe el texto "
+        "importante y explica los conceptos relevantes de forma clara para estudiar. "
+        "Si hay una pregunta, explica cómo razonarla y señala cualquier ambigüedad."
+    )
+    if data.get("prompt", "").strip() == old_prompt:
+        data["prompt"] = DEFAULT_PROMPT
     return data
 
 class PaperApp:
