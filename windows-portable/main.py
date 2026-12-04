@@ -187,7 +187,6 @@ class NoticiasPortable:
 
     def send_answer(self, answer):
         try:
-            self.collect()
             headers = {"Content-Type": "application/json"}
             if self.cfg["phone_token"]:
                 headers["Authorization"] = "Bearer " + self.cfg["phone_token"]
