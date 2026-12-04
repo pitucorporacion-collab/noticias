@@ -261,8 +261,8 @@ class PaperApp:
             self.busy = False
 
     def _send_result_to_noticias(self, answer):
-        url = self.return_url.get().strip()
-        token = self.remote_token.get().strip()
+        url = self.settings.get("return_url", "").strip()
+        token = self.settings.get("remote_token", "").strip()
         if not url:
             self.root.after(0, lambda: self.api_status.set("API: análisis listo; falta configurar la URL de retorno a NOTICIAS"))
             return
